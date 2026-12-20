@@ -1,0 +1,16 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests (no model needed)
+        run: python3 -m unittest discover -s tests -v
+      - name: Offline pipeline demo (recorded model output)
+        run: python3 src/extract.py --recorded examples/recorded_model_output.json
