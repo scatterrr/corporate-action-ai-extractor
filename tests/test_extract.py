@@ -53,6 +53,43 @@ class TestExtraction(unittest.TestCase):
         bad = {**GOOD, "confidence": {"ex_date": 1.7}}
         assert any("confidence" in e for e in validate_event(bad))
 
+    # --- Real model replies: wrapping is tolerated, schema is not loosened ---
+
+    def test_markdown_fenced_json_is_accepted(self):
+        result = parse_model_output("```json\n" + json.dumps(GOOD) + "\n```")
+        assert result.status == "pending_review"
+        assert result.event["ticker"] == "EXMPL"
+
+    def test_prose_around_json_is_accepted_and_raw_kept_for_audit(self):
+        raw = "Here is the extracted event:\n" + json.dumps(GOOD) + "\nHope that helps."
+        result = parse_model_output(raw)
+        assert result.status == "pending_review"
+        assert result.raw_model_output == raw
+
+    def test_example_object_before_the_real_event_is_skipped(self):
+        raw = 'Format: {"event_type": "..."}\n' + json.dumps(GOOD)
+        result = parse_model_output(raw)
+        assert result.status == "pending_review"
+        assert result.event["issuer"] == GOOD["issuer"]
+
+    def test_braces_inside_string_values_do_not_break_parsing(self):
+        event = {**GOOD, "issuer": "Example {Holdings} Limited"}
+        result = parse_model_output("```\n" + json.dumps(event) + "\n```")
+        assert result.status == "pending_review"
+        assert result.event["issuer"] == "Example {Holdings} Limited"
+
+    def test_fenced_but_schema_invalid_output_still_fails(self):
+        bad = {**GOOD, "event_type": "merger_magic"}
+        result = parse_model_output("```json\n" + json.dumps(bad) + "\n```")
+        assert result.status == "extraction_failed"
+        assert any("event_type" in e for e in result.errors)
+
+    def test_non_object_json_fails_safely_instead_of_crashing(self):
+        for raw in (json.dumps([GOOD]), json.dumps("cash dividend"), "42", ""):
+            result = parse_model_output(raw)
+            assert result.status == "extraction_failed", raw
+            assert result.raw_model_output == raw
+
 
 if __name__ == "__main__":
     unittest.main()
