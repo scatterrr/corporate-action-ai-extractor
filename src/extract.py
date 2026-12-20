@@ -108,13 +108,53 @@ def validate_event(event: dict) -> list[str]:
     return errors
 
 
+def _json_object_candidates(raw: str) -> list[dict]:
+    """Every top-level JSON object in the model's reply, in order.
+
+    Models asked for "ONLY JSON" still wrap it in ```json fences or add a
+    sentence of prose around it, especially smaller local ones. That
+    wrapping is a formatting quirk, not bad data, so it is tolerated here;
+    schema validation afterwards is unchanged and just as strict. Scanning
+    with raw_decode (rather than brace-counting) means braces inside string
+    values are handled correctly, and skipping past each decoded object
+    keeps nested objects (e.g. an entry in "options") out of the list. A
+    reply whose JSON is an array, string or number contains no event
+    object and yields an empty list instead of crashing the validator.
+    """
+    decoder = json.JSONDecoder()
+    candidates, pos = [], 0
+    while (start := raw.find("{", pos)) != -1:
+        try:
+            value, end = decoder.raw_decode(raw, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        if isinstance(value, dict):
+            candidates.append(value)
+        pos = end
+    return candidates
+
+
 def parse_model_output(raw: str) -> ExtractionResult:
     try:
-        event = json.loads(raw)
+        parsed = json.loads(raw)
     except json.JSONDecodeError:
+        parsed = None  # wrapped in fences/prose: scan for objects below
+    if parsed is not None and not isinstance(parsed, dict):
+        # Clean JSON, wrong shape (e.g. a list of events). Reject rather
+        # than silently keeping one event and dropping the rest.
         return ExtractionResult(status="extraction_failed",
-                                errors=["model output was not valid JSON"],
+                                errors=["model output was JSON but not an event object"],
                                 raw_model_output=raw)
+    candidates = [parsed] if isinstance(parsed, dict) else _json_object_candidates(raw)
+    if not candidates:
+        return ExtractionResult(status="extraction_failed",
+                                errors=["model output did not contain a JSON object"],
+                                raw_model_output=raw)
+    # Prefer the first candidate that passes schema validation (a reply may
+    # quote a small example object before the real event); if none passes,
+    # report the first candidate's errors so the reviewer sees what failed.
+    event = next((c for c in candidates if not validate_event(c)), candidates[0])
     errors = validate_event(event)
     if errors:
         return ExtractionResult(status="extraction_failed", event=event,
