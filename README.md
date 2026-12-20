@@ -85,6 +85,7 @@ ever auto-approved):
 
 - **Local open-source model (Qwen/Ollama)** instead of a cloud API: announcement documents and client-adjacent data stay inside the firm's network; no per-token cost at daily batch volume; the model is swappable behind one function.
 - **Schema-first extraction**: the prompt carries the exact JSON schema and the response is validated field-by-field. Anything unparseable becomes a review item, not a crash and not silent bad data.
+- **Tolerant parsing, strict validation**: smaller local models asked for "ONLY JSON" still wrap it in ` ```json ` fences or add prose around it. The parser scans the reply for JSON objects (handling braces inside string values, and skipping any small example object quoted before the real event) so that formatting quirk does not send good extractions to the failure queue — but schema validation afterwards is unchanged, a fenced-but-invalid event still fails, and a reply that is a JSON list is rejected rather than silently keeping one event and dropping the rest.
 - **Confidence per field**, not per document: reviewers see exactly which fields to check.
 - **Audit trail**: raw model output, prompt version and reviewer decision are stored with every event.
 
