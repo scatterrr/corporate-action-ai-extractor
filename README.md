@@ -1,5 +1,7 @@
 # Corporate Action AI Extractor
 
+[![CI](https://github.com/scatterrr/corporate-action-ai-extractor/actions/workflows/ci.yml/badge.svg)](https://github.com/scatterrr/corporate-action-ai-extractor/actions/workflows/ci.yml)
+
 Extract structured corporate-action events (dividends, rights issues, stock splits, AGM elections) from exchange/company announcement documents using an open-source LLM (Qwen via Ollama), with a **human verify-and-approve** gate before anything reaches downstream systems.
 
 This is a public, synthetic-data re-implementation of a pattern I built professionally for a securities firm's middle office: operations staff previously read exchange reports and keyed corporate-action details manually every day. Now the model extracts and structures the data, and staff only verify and approve.
@@ -8,29 +10,56 @@ This is a public, synthetic-data re-implementation of a pattern I built professi
 
 Corporate actions move client money and elections have hard deadlines. A model that is 95% right is still wrong 1 time in 20. So the pipeline is:
 
-```
-announcement (PDF/text)
-  -> LLM extraction (Qwen, local via Ollama - documents never leave the building)
-  -> schema validation (types, dates, ISIN/ticker format, option consistency)
-  -> confidence scoring per field
-  -> review queue: human verifies / corrects / approves
-  -> approved event emitted as JSON for downstream election & notification systems
+```mermaid
+flowchart LR
+    A[Announcement<br/>PDF / text] --> B[Qwen via Ollama<br/>local, on-prem]
+    B --> C{Schema validation<br/>types · dates · currency<br/>confidence 0-1}
+    C -- fails --> D[extraction_failed<br/>raw output kept for audit]
+    C -- passes --> E[pending_review<br/>human verify & approve]
+    E --> F[Approved event JSON<br/>election & notification systems]
 ```
 
 Low-confidence or schema-failing extractions are never auto-approved; they are routed to review with the raw model output attached for audit.
 
 ## Quick start
 
+No dependencies beyond Python 3.11+. The pipeline can be exercised
+offline by replaying a recorded model response through the same
+validation + review gate:
+
 ```bash
-# 1. Run a local model (documents stay on-prem)
+# Offline demo (no model needed)
+python3 src/extract.py --recorded examples/recorded_model_output.json
+
+# Tests (stdlib unittest, also pytest-compatible)
+python3 -m unittest discover -s tests -v
+
+# Live extraction with a local model (documents stay on-prem)
 ollama pull qwen3:4b
-ollama serve
-
-# 2. Extract from a sample announcement (synthetic data)
 python3 src/extract.py examples/dividend_announcement.txt
+```
 
-# 3. Run tests (no model needed - uses recorded fixture responses)
-python3 -m pytest tests/ -q
+Sample output from the offline demo (note `pending_review` — nothing is
+ever auto-approved):
+
+```json
+{
+  "status": "pending_review",
+  "event": {
+    "event_type": "cash_dividend",
+    "issuer": "Example Holdings Limited",
+    "ticker": "EXMPL",
+    "ex_date": "2027-03-10",
+    "record_date": "2027-03-11",
+    "payment_date": "2027-03-25",
+    "options": [{"option_id": "cash", "description": "Cash dividend",
+                 "amount_per_share": 0.42, "currency": "HKD"}],
+    "election_deadline": "2027-03-18T16:00:00+08:00",
+    "confidence": {"ex_date": 0.98, "amount_per_share": 0.97, "payment_date": 0.99},
+    "status": "pending_review"
+  },
+  "errors": []
+}
 ```
 
 ## Output shape
@@ -61,7 +90,7 @@ python3 -m pytest tests/ -q
 
 ## Stack
 
-Python 3.11+, Ollama (Qwen3), JSON Schema validation, pytest. The production system this mirrors runs Node.js/TypeScript + MariaDB + React; this repo isolates the extraction core so it can be read in five minutes.
+Python 3.11+ (stdlib only), Ollama (Qwen3) for live extraction, stdlib `unittest` tests, GitHub Actions CI. The production system this mirrors runs Node.js/TypeScript + MariaDB + React; this repo isolates the extraction core so it can be read in five minutes.
 
 ## Disclaimer
 
