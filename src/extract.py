@@ -94,6 +94,13 @@ def validate_event(event: dict) -> list[str]:
             cur = opt.get("currency")
             if cur is not None and not re.fullmatch(r"[A-Z]{3}", str(cur)):
                 errors.append(f"currency not ISO-4217: {cur!r}")
+    confidence = event.get("confidence")
+    if confidence is not None:
+        if not isinstance(confidence, dict) or any(
+            not isinstance(v, (int, float)) or not 0 <= v <= 1
+            for v in confidence.values()
+        ):
+            errors.append("confidence must map field -> number in [0, 1]")
     # Date ordering sanity: ex-date should not be after payment date.
     ex, pay = event.get("ex_date"), event.get("payment_date")
     if ex and pay and _valid_date(ex) and _valid_date(pay) and str(ex)[:10] > str(pay)[:10]:
@@ -122,9 +129,15 @@ def extract(document_text: str, model: str = MODEL) -> ExtractionResult:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 src/extract.py <announcement.txt>")
-    text = Path(sys.argv[1]).read_text(encoding="utf-8")
-    result = extract(text)
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--recorded":
+        # Offline demo / CI: replay a recorded model response through the
+        # same validation + review-gate pipeline, no Ollama needed.
+        result = parse_model_output(Path(args[1]).read_text(encoding="utf-8"))
+    elif len(args) == 1:
+        result = extract(Path(args[0]).read_text(encoding="utf-8"))
+    else:
+        sys.exit("usage: python3 src/extract.py <announcement.txt>\n"
+                 "       python3 src/extract.py --recorded <model_output.json>")
     print(json.dumps({"status": result.status, "event": result.event,
                       "errors": result.errors}, indent=2, ensure_ascii=False))
